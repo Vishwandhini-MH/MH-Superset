@@ -23,7 +23,9 @@ import {
   isXAxisSet,
   normalizeOrderBy,
   PostProcessingPivot,
+  QueryFormColumn,
   QueryFormData,
+  QueryMode,
 } from '@superset-ui/core';
 import {
   contributionOperator,
@@ -41,7 +43,11 @@ import {
 } from '@superset-ui/chart-controls';
 
 export default function buildQuery(formData: QueryFormData) {
-  const { groupby } = formData;
+  const { groupby, tooltip_columns: tooltipColumns } = formData;
+  const tooltipColumnsArray = ensureIsArray(
+    tooltipColumns,
+  ) as QueryFormColumn[];
+
   return buildQueryContext(formData, baseQueryObject => {
     /* the `pivotOperatorInRuntime` determines how to pivot the dataframe returned from the raw query.
        1. If it's a time compared query, there will return a pivoted dataframe that append time compared metrics. for instance:
@@ -77,37 +83,57 @@ export default function buildQuery(formData: QueryFormData) {
       ...(isXAxisSet(formData) ? ensureIsArray(getXAxisColumn(formData)) : []),
       ...ensureIsArray(groupby),
     ];
+    const tooltipQueryColumns = Array.from(
+      new Set([...columns, ...tooltipColumnsArray]),
+    );
 
     const time_offsets = isTimeComparison(formData, baseQueryObject)
       ? formData.time_compare
       : [];
 
-    return [
-      {
-        ...baseQueryObject,
-        metrics: [...(baseQueryObject.metrics || []), ...extra_metrics],
-        columns,
-        series_columns: groupby,
-        ...(isXAxisSet(formData) ? {} : { is_timeseries: true }),
-        // todo: move `normalizeOrderBy to extractQueryFields`
-        orderby: normalizeOrderBy(baseQueryObject).orderby,
-        time_offsets,
-        /* Note that:
+    const primaryQuery = {
+      ...baseQueryObject,
+      metrics: [...(baseQueryObject.metrics || []), ...extra_metrics],
+      columns,
+      series_columns: groupby,
+      ...(isXAxisSet(formData) ? {} : { is_timeseries: true }),
+      // todo: move `normalizeOrderBy to extractQueryFields`
+      orderby: normalizeOrderBy(baseQueryObject).orderby,
+      time_offsets,
+      /* Note that:
           1. The resample, rolling, cum, timeCompare operators should be after pivot.
           2. the flatOperator makes multiIndex Dataframe into flat Dataframe
         */
-        post_processing: [
-          pivotOperatorInRuntime,
-          rollingWindowOperator(formData, baseQueryObject),
-          timeCompareOperator(formData, baseQueryObject),
-          resampleOperator(formData, baseQueryObject),
-          renameOperator(formData, baseQueryObject),
-          contributionOperator(formData, baseQueryObject, time_offsets),
-          sortOperator(formData, baseQueryObject),
-          flattenOperator(formData, baseQueryObject),
-          // todo: move prophet before flatten
-          prophetOperator(formData, baseQueryObject),
-        ],
+      post_processing: [
+        pivotOperatorInRuntime,
+        rollingWindowOperator(formData, baseQueryObject),
+        timeCompareOperator(formData, baseQueryObject),
+        resampleOperator(formData, baseQueryObject),
+        renameOperator(formData, baseQueryObject),
+        contributionOperator(formData, baseQueryObject, time_offsets),
+        sortOperator(formData, baseQueryObject),
+        flattenOperator(formData, baseQueryObject),
+        // todo: move prophet before flatten
+        prophetOperator(formData, baseQueryObject),
+      ],
+    };
+
+    if (!tooltipColumnsArray.length) {
+      return [primaryQuery];
+    }
+
+    return [
+      primaryQuery,
+      {
+        ...baseQueryObject,
+        columns: tooltipQueryColumns,
+        is_timeseries: false,
+        metrics: [],
+        orderby: [],
+        post_processing: [],
+        query_mode: QueryMode.Raw,
+        series_columns: groupby,
+        time_offsets: [],
       },
     ];
   });

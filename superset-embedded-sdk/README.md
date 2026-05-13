@@ -27,6 +27,11 @@ using your app's authentication.
 
 Embedding is done by inserting an iframe, containing a Superset page, into the host application.
 
+If you need to render an individual chart without an iframe, do not use the
+dashboard embedding flow. Use Superset's chart APIs from your backend and render
+the returned chart payload with `@superset-ui/core` in your app. See the
+[no-iframe chart example](examples/no-iframe-chart/README.md).
+
 ## Prerequisites
 
 * Activate the feature flag `EMBEDDED_SUPERSET`

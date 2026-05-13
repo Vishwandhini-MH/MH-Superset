@@ -24,9 +24,11 @@ import {
   buildCustomFormatters,
   CategoricalColorNamespace,
   CurrencyFormatter,
+  DataRecord,
+  DataRecordValue,
   ensureIsArray,
-  tooltipHtml,
   GenericDataType,
+  getColumnLabel,
   getCustomFormatter,
   getMetricLabel,
   getNumberFormatter,
@@ -38,8 +40,10 @@ import {
   isPhysicalColumn,
   isTimeseriesAnnotationLayer,
   t,
+  tooltipHtml,
   TimeseriesChartDataResponseResult,
   NumberFormats,
+  normalizeTimestamp,
 } from '@superset-ui/core';
 import {
   extractExtraMetrics,
@@ -110,6 +114,62 @@ import {
   getYAxisFormatter,
 } from '../utils/formatters';
 
+function getRecordValue(
+  record: DataRecord,
+  label: string,
+  verboseMap: Record<string, string>,
+) {
+  if (Object.prototype.hasOwnProperty.call(record, label)) {
+    return record[label];
+  }
+  const verboseLabel = verboseMap[label];
+  if (
+    verboseLabel &&
+    Object.prototype.hasOwnProperty.call(record, verboseLabel)
+  ) {
+    return record[verboseLabel];
+  }
+  return undefined;
+}
+
+function normalizeTooltipDimensionValue(
+  value: DataRecordValue | undefined,
+  isTemporal = false,
+) {
+  if (!isDefined(value)) {
+    return '';
+  }
+  if (isTemporal) {
+    if (value instanceof Date) {
+      return String(value.getTime());
+    }
+    if (typeof value === 'number') {
+      return String(value);
+    }
+    if (typeof value === 'string') {
+      const timestamp = Date.parse(normalizeTimestamp(value));
+      if (!Number.isNaN(timestamp)) {
+        return String(timestamp);
+      }
+    }
+  }
+  return String(value);
+}
+
+function buildTooltipLookupKey(
+  values: (DataRecordValue | undefined)[],
+  xAxisDataType?: GenericDataType,
+) {
+  return JSON.stringify(
+    values.map((value, index) =>
+      normalizeTooltipDimensionValue(
+        value,
+        index === 0 && xAxisDataType === GenericDataType.Temporal,
+      ),
+    ),
+  );
+}
+
 export default function transformProps(
   chartProps: EchartsTimeseriesChartProps,
 ): TimeseriesChartTransformedProps {
@@ -174,6 +234,7 @@ export default function transformProps(
     timeShiftColor,
     stack,
     tooltipTimeFormat,
+    tooltipColumns,
     tooltipSortByMetric,
     showTooltipTotal,
     showTooltipPercentage,
@@ -238,6 +299,40 @@ export default function transformProps(
 
   const isMultiSeries = groupBy.length || metrics?.length > 1;
   const xAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
+  const tooltipData = (queriesData[1]?.data || []) as DataRecord[];
+  const tooltipColumnLabels = ensureIsArray(tooltipColumns)
+    .map(getColumnLabel)
+    .filter(isDefined);
+  const tooltipColumnDisplayLabels = tooltipColumnLabels.map(
+    label => verboseMap[label] || label,
+  );
+  const tooltipDimensionLabels = [
+    xAxisLabel,
+    ...groupBy.map(getColumnLabel),
+  ].filter(isDefined);
+  const tooltipLookup = new Map<string, Map<string, Set<string>>>();
+
+  tooltipData.forEach(row => {
+    const key = buildTooltipLookupKey(
+      tooltipDimensionLabels.map(label =>
+        getRecordValue(row, label, verboseMap),
+      ),
+      xAxisDataType,
+    );
+    const columnValues =
+      tooltipLookup.get(key) || new Map<string, Set<string>>();
+
+    tooltipColumnLabels.forEach(label => {
+      const value = getRecordValue(row, label, verboseMap);
+      if (isDefined(value)) {
+        const values = columnValues.get(label) || new Set<string>();
+        values.add(String(value));
+        columnValues.set(label, values);
+      }
+    });
+    tooltipLookup.set(key, columnValues);
+  });
+
   const xAxisType = getAxisType(stack, xAxisForceCategorical, xAxisDataType);
 
   const [rawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
@@ -571,6 +666,46 @@ export default function transformProps(
     [padding.bottom, padding.left] = [padding.left, padding.bottom];
   }
 
+  const getTooltipGroupByValues = (seriesName?: string) => {
+    if (!groupBy.length || !seriesName) {
+      return [];
+    }
+    const originalSeriesName = inverted[seriesName];
+    const seriesLabelMap =
+      labelMap[seriesName] ||
+      (originalSeriesName ? labelMap[originalSeriesName] : undefined);
+    if (!seriesLabelMap) {
+      return [];
+    }
+    const offset = metrics?.length > 1 ? 1 : 0;
+    return seriesLabelMap.slice(offset, offset + groupBy.length);
+  };
+
+  const getTooltipColumnRows = (
+    xValue: DataRecordValue | undefined,
+    seriesName?: string,
+  ) => {
+    if (!tooltipColumnLabels.length || !tooltipLookup.size) {
+      return [];
+    }
+    const groupByValues = getTooltipGroupByValues(seriesName);
+    if (groupByValues.length !== groupBy.length) {
+      return [];
+    }
+    const key = buildTooltipLookupKey(
+      [xValue, ...groupByValues],
+      xAxisDataType,
+    );
+    const columnValues = tooltipLookup.get(key);
+    if (!columnValues) {
+      return [];
+    }
+    return tooltipColumnLabels.map((label, index) => [
+      tooltipColumnDisplayLabels[index],
+      Array.from(columnValues.get(label) || []).join(', '),
+    ]);
+  };
+
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
     grid: {
@@ -677,6 +812,14 @@ export default function transformProps(
           }
           rows.push(totalRow);
         }
+        const tooltipKeys = Object.keys(filteredForecastValues);
+        const tooltipSeriesName =
+          focusedSeries && tooltipKeys.includes(focusedSeries)
+            ? focusedSeries
+            : tooltipKeys.length === 1
+              ? tooltipKeys[0]
+              : undefined;
+        rows.push(...getTooltipColumnRows(xValue, tooltipSeriesName));
         return tooltipHtml(rows, tooltipFormatter(xValue), focusedRow);
       },
     },

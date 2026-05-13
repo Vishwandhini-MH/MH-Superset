@@ -20,14 +20,27 @@ import { t } from '@superset-ui/core';
 import { ControlPanelSectionConfig, ControlSetRow } from '../types';
 import {
   contributionModeControl,
+  sharedControls,
   xAxisForceCategoricalControl,
   xAxisSortAscControl,
   xAxisSortControl,
 } from '../shared-controls';
 
+const tooltipColumnsControl: ControlSetRow = [
+  {
+    name: 'tooltip_columns',
+    config: {
+      ...sharedControls.columns,
+      label: t('Tooltip Columns'),
+      multi: true,
+    },
+  },
+];
+
 const controlsWithoutXAxis: ControlSetRow[] = [
   ['metrics'],
   ['groupby'],
+  tooltipColumnsControl,
   [contributionModeControl],
   ['adhoc_filters'],
   ['limit', 'group_others_when_limit_reached'],

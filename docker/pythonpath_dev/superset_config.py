@@ -73,6 +73,9 @@ CACHE_CONFIG = {
 DATA_CACHE_CONFIG = CACHE_CONFIG
 THUMBNAIL_CACHE_CONFIG = CACHE_CONFIG
 
+# Allow HTML rendering in table cells for local development.
+ALLOW_HTML_IN_TABLES = True
+
 
 class CeleryConfig:
     broker_url = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_CELERY_DB}"
@@ -99,7 +102,45 @@ class CeleryConfig:
 
 CELERY_CONFIG = CeleryConfig
 
-FEATURE_FLAGS = {"ALERT_REPORTS": True}
+FEATURE_FLAGS = {
+    "ALERT_REPORTS": True,
+    "EMBEDDED_SUPERSET": True,
+}
+
+# Local app origins that are allowed to call Superset APIs from the browser.
+EMBEDDED_DASHBOARD_FRONTEND_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+ENABLE_CORS = True
+CORS_OPTIONS = {
+    "supports_credentials": True,
+    "allow_headers": ["*"],
+    "resources": ["*"],
+    "origins": EMBEDDED_DASHBOARD_FRONTEND_ORIGINS,
+}
+# Allow iframe embedding
+HTTP_HEADERS = {
+    "X-Frame-Options": "ALLOWALL"
+}
+# Local embedding needs Superset to be frameable by your app. For production,
+# prefer a tighter TALISMAN_CONFIG with frame-ancestors set to your real domains.
+TALISMAN_ENABLED = False
+
+GUEST_ROLE_NAME = os.getenv("GUEST_ROLE_NAME", "Gamma")
+GUEST_TOKEN_JWT_SECRET = os.getenv(
+    "GUEST_TOKEN_JWT_SECRET",
+    "dev-only-change-me-superset-guest-secret",
+)
+GUEST_TOKEN_JWT_ALGO = "HS256"
+GUEST_TOKEN_JWT_EXP_SECONDS = int(os.getenv("GUEST_TOKEN_JWT_EXP_SECONDS", "3600"))
+
+SESSION_COOKIE_SAMESITE = "LAX"
+SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "False").lower() == "true"
+
 ALERT_REPORTS_NOTIFICATION_DRY_RUN = True
 WEBDRIVER_BASEURL = f"http://superset_app{os.environ.get('SUPERSET_APP_ROOT', '/')}/"  # When using docker compose baseurl should be http://superset_nginx{ENV{BASEPATH}}/  # noqa: E501
 # The base URL for the email report hyperlinks.
